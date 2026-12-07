@@ -50,7 +50,7 @@ This is a release candidate. Checked on real apps so far:
 
 | Route | Status |
 |---|---|
-| Claude Desktop on Linux, `dril.mcpb` | Works |
+| Claude Desktop on Linux, `dril.mcpb` | An earlier build worked; this build not yet re-tried |
 | Codex command line on Linux, plugin from this marketplace | Works |
 | Antigravity command line on Linux, plugin from this repository | Works (text only) |
 | Claude Desktop, Codex and Antigravity on Windows (WSL containers) | Built, not yet tried on a real Windows PC |
