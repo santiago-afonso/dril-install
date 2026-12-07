@@ -145,8 +145,11 @@ else
   fetch dril-workspace-template.tar.gz "$tmp/template.tar.gz" || stop "DRIL's files could not be downloaded. Check your internet connection, then run this setup again."
   tar -xzf "$tmp/template.tar.gz" -C "$tmp"
   if [ ! -f "$WORKSPACE/.dril/workspace.env" ] || [ "$(cat "$WORKSPACE/VERSION" 2>/dev/null || true)" != "$(cat "$tmp/VERSION")" ]; then
+    # The launcher refreshes only forward: a folder set up by a newer DRIL is left as it is.
     "$tmp/dril" init "$WORKSPACE" >/dev/null
-    say "Done."
+    if [ "$(cat "$WORKSPACE/VERSION" 2>/dev/null || true)" = "$(cat "$tmp/VERSION")" ]; then say "Done."
+    else say "A newer DRIL is already set up in this folder. It was left as it is."
+    fi
   else
     say "Already up to date."
   fi

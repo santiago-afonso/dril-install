@@ -34,7 +34,7 @@ const SETUP_TOOL = "dril_setup", INNER_INIT_ID = "dril-bridge-initialize";
 const HOLD_MS = Number(process.env.DRIL_BRIDGE_HOLD_MS) > 0 ? Number(process.env.DRIL_BRIDGE_HOLD_MS) : 20000;
 const LINE_BYTES = 16 * 1024 * 1024;
 const RECHECK_MS = 15000; // a dril_setup call after a failure checks again and waits this long for the answer
-const FAILED = new Set(["wsl_missing", "wslc_missing", "wslc_unavailable", "no_engine", "engine_stopped", "no_compose", "init_failed", "download_failed", "container_failed", "inner_failed"]);
+const FAILED = new Set(["wsl_missing", "wslc_missing", "wslc_unavailable", "no_engine", "engine_stopped", "no_compose", "init_failed", "download_failed", "container_failed", "package_outdated", "inner_failed"]);
 const IMAGE_REPOSITORY = "ghcr.io/santiago-afonso/dril-public";
 const DOCKER_PATHS = "/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.app/Contents/Resources/bin:$HOME/.docker/bin";
 
@@ -65,6 +65,31 @@ export function parseArgs(argv, env = process.env) {
   return options;
 }
 
+// Refresh only forward (ADR 0005 §3). Apps update on their own schedules, so several DRIL packages
+// of different versions can share one folder; an older one must never put older files or an older
+// container back. Semver order: 0.9.9 < 0.10.0, rc.9 < rc.10, and a release is newer than its own
+// -rc builds. The launcher has the same rule in sh (version_newer); tests run one table against both.
+const VERSION_PATTERN = /^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$/u;
+export function compareVersions(a, b) {
+  const part = (x, y) => {
+    const xn = /^[0-9]+$/u.test(x), yn = /^[0-9]+$/u.test(y);
+    if (xn && yn) return Math.sign(Number(x) - Number(y));
+    if (xn !== yn) return xn ? -1 : 1;
+    return x > y ? 1 : x < y ? -1 : 0;
+  };
+  const split = value => { const dash = value.indexOf("-"); return dash < 0 ? [value.split("."), []] : [value.slice(0, dash).split("."), value.slice(dash + 1).split(".")]; };
+  const [coreA, preA] = split(a), [coreB, preB] = split(b);
+  for (let i = 0; i < 3; i++) { const r = part(coreA[i] ?? "0", coreB[i] ?? "0"); if (r) return r; }
+  if (!preA.length || !preB.length) return Number(!preA.length) - Number(!preB.length);
+  for (let i = 0; i < Math.min(preA.length, preB.length); i++) { const r = part(preA[i], preB[i]); if (r) return r; }
+  return Math.sign(preA.length - preB.length);
+}
+/** True when version a is newer than b. A malformed a is never newer; a malformed b is older. */
+export function versionNewer(a, b) {
+  if (!VERSION_PATTERN.test(String(a))) return false;
+  return !VERSION_PATTERN.test(String(b)) || compareVersions(a, b) > 0;
+}
+
 /** Windows without --distro runs DRIL in WSLC; everything else uses the POSIX launcher. */
 export const usesWslc = options => options.platform === "win32" && !options.distro;
 
@@ -87,8 +112,10 @@ export function setupScript(options, template) {
   const version = (template.files.VERSION ?? "").trim();
   const lines = ["set -u", `PATH="$PATH:${DOCKER_PATHS}"; export PATH`, `ws=${workspaceExpression(options.workspace)}`,
     "say() { printf 'dril-setup: %s\\n' \"$*\"; }",
-    `if [ ! -f "$ws/.dril/workspace.env" ] || [ "$(cat "$ws/VERSION" 2>/dev/null)" != ${quote(version)} ]; then`,
-    "  say step=creating_workspace",
+    "fresh=0; [ -f \"$ws/.dril/workspace.env\" ] || fresh=1",
+    // The launcher's init refreshes only forward: a folder set up by a newer DRIL is left as it is.
+    `if [ "$fresh" = 1 ] || [ "$(cat "$ws/VERSION" 2>/dev/null)" != ${quote(version)} ]; then`,
+    "  [ \"$fresh\" = 1 ] && say step=creating_workspace",
     "  tmp=$(mktemp -d) || { say state=init_failed; exit 0; }"];
   for (const [file, content] of Object.entries(template.files)) {
     let marker = "DRIL_TEMPLATE_END"; while (content.includes(marker)) marker += "_X";
@@ -97,6 +124,7 @@ export function setupScript(options, template) {
   lines.push("  chmod +x \"$tmp/dril\"",
     "  \"$tmp/dril\" init \"$ws\" >/dev/null 2>&1 || { rm -rf \"$tmp\"; say state=init_failed; exit 0; }",
     "  rm -rf \"$tmp\"",
+    `  [ "$(cat "$ws/VERSION" 2>/dev/null)" = ${quote(version)} ] || say step=older_package`,
     "fi");
   if (options.image) lines.push(`grep -v '^DRIL_IMAGE=' "$ws/.dril/workspace.env" > "$ws/.dril/workspace.env.tmp" && printf 'DRIL_IMAGE=%s\\n' ${quote(options.image)} >> "$ws/.dril/workspace.env.tmp" && mv "$ws/.dril/workspace.env.tmp" "$ws/.dril/workspace.env"`);
   // The engine choice follows the workspace (DRIL_CONTAINER_TOOL), as ./dril does; otherwise the
@@ -140,6 +168,7 @@ export const WSLC_MESSAGES = {
   wslc_unavailable: "WSL could not start its containers. Restart Windows, then say continue. If it still fails, check that virtualization is turned on.",
   init_failed: "DRIL couldn't create its folder in your user folder. Check that the disk has free space, then say continue.",
   container_failed: "DRIL's container couldn't start. Say continue to try again; if it keeps failing, restart Windows first.",
+  package_outdated: "A newer DRIL was set up on this computer, and this app's DRIL is older. Install the latest DRIL in this app, then say continue.",
   inner_failed: "DRIL couldn't start. Say continue to try again; if it keeps failing, restart Windows first.",
 };
 export const MESSAGES = {
@@ -151,6 +180,7 @@ export const MESSAGES = {
   download_failed: "DRIL couldn't download its software. Check your internet connection, then say continue.",
   inner_failed: "DRIL couldn't start. Say continue to try again; if it keeps failing, restart the container engine first.",
   checking: "DRIL is checking this computer.",
+  older_package: "A newer DRIL is already set up on this computer. This app's DRIL is older and uses the newer one as it is.",
   creating_workspace: "DRIL is creating its folder for your studies.",
   downloading: "DRIL is downloading its software. This happens once and takes a few minutes.",
   starting: "DRIL is starting.",
@@ -200,6 +230,12 @@ function workspaceIdentity(workspace) {
   const value = { id: `dril_${randomBytes(16).toString("hex")}` };
   writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
   return value;
+}
+/** The label goes with the container; the folder also remembers the newest DRIL that set it up. */
+function recordVersion(workspace, identity, version) {
+  if (!versionNewer(version, identity.version ?? "")) return;
+  identity.version = version;
+  writeFileSync(path.join(workspace, ".dril-workspace.json"), `${JSON.stringify(identity, null, 2)}\n`);
 }
 export function wslcNames(id) { return { container: `dril-native-${id}`, state: `${id}-state`, providers: `${id}-providers` }; }
 export function wslcImage(options, template) { return options.image || `${IMAGE_REPOSITORY}:${(template.files.VERSION ?? "").trim()}`; }
@@ -251,27 +287,39 @@ async function runWslcSetup(options, template, onStep, env) {
     identity = workspaceIdentity(workspace);
   } catch { return "init_failed"; }
   const image = wslcImage(options, template), names = wslcNames(identity.id);
-  if ((await wslcRun(wslc, ["image", "inspect", image])).code !== 0) {
-    // Progress as "N of M parts done", from the layer lines the pull prints ("<id>: Pull complete").
-    onStep("downloading"); const seen = new Set(), finished = new Set();
-    const pulled = await wslcRun(wslc, ["pull", image], line => {
-      const layer = /^([0-9a-f]{12}): (.*)$/u.exec(line.trim()); if (!layer) return;
-      seen.add(layer[1]); if (/Pull complete|Already exists/u.test(layer[2])) finished.add(layer[1]);
-      onStep("downloading", ` ${finished.size} of ${seen.size} parts done.`);
-    });
-    if (pulled.code !== 0 || (await wslcRun(wslc, ["image", "inspect", image])).code !== 0) return "download_failed";
-  }
+  const version = (template.files.VERSION ?? "").trim();
+  // Look at the container before downloading anything. An explicit image (development) must match
+  // exactly. Otherwise only move forward: a container from a newer DRIL, or one whose image cannot
+  // be compared, is used as it is.
   const existing = await wslcRun(wslc, ["inspect", names.container]);
-  const current = existing.code === 0 && new RegExp(`"dril\\.image"\\s*:\\s*"${image.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}"`, "u").test(existing.out);
-  if (existing.code === 0 && !current) {
-    // A newer DRIL: replace the container; studies and DRIL's state stay in the folder and volumes.
-    await wslcRun(wslc, ["stop", names.container]); await wslcRun(wslc, ["remove", names.container]);
-  }
-  if (current) {
+  const labelled = existing.code === 0 ? /"dril\.image"\s*:\s*"([^"]*)"/u.exec(existing.out)?.[1] : undefined;
+  const theirs = labelled?.startsWith(`${IMAGE_REPOSITORY}:`) ? labelled.slice(IMAGE_REPOSITORY.length + 1) : undefined;
+  const keepNewer = !options.image && labelled !== undefined && labelled !== image && !(theirs !== undefined && versionNewer(version, theirs));
+  if (labelled === image || keepNewer) {
+    if (keepNewer) onStep("older_package");
+    else if (!options.image) { try { recordVersion(workspace, identity, version); } catch { /* the label still says it */ } }
     if (!/"Running"\s*:\s*true|"Status"\s*:\s*"running"/u.test(existing.out) && (await wslcRun(wslc, ["start", names.container])).code !== 0) return "container_failed";
   } else {
+    // No container, or an older one. Without a container the label is gone, so the folder's own
+    // record decides: an older package never starts an older DRIL on a newer DRIL's state.
+    if (!options.image && existing.code !== 0 && versionNewer(identity.version ?? "", version)) return "package_outdated";
+    if ((await wslcRun(wslc, ["image", "inspect", image])).code !== 0) {
+      // Progress as "N of M parts done", from the layer lines the pull prints ("<id>: Pull complete").
+      onStep("downloading"); const seen = new Set(), finished = new Set();
+      const pulled = await wslcRun(wslc, ["pull", image], line => {
+        const layer = /^([0-9a-f]{12}): (.*)$/u.exec(line.trim()); if (!layer) return;
+        seen.add(layer[1]); if (/Pull complete|Already exists/u.test(layer[2])) finished.add(layer[1]);
+        onStep("downloading", ` ${finished.size} of ${seen.size} parts done.`);
+      });
+      if (pulled.code !== 0 || (await wslcRun(wslc, ["image", "inspect", image])).code !== 0) return "download_failed";
+    }
+    if (existing.code === 0) {
+      // A newer DRIL replaces the container; studies and DRIL's state stay in the folder and volumes.
+      await wslcRun(wslc, ["stop", names.container]); await wslcRun(wslc, ["remove", names.container]);
+    }
     for (const volume of [names.state, names.providers]) await wslcRun(wslc, ["volume", "create", volume]);
     if ((await wslcRun(wslc, wslcRunArgs({ names, image, workspace, env }))).code !== 0) return "container_failed";
+    if (!options.image) { try { recordVersion(workspace, identity, version); } catch { /* the label still says it */ } }
   }
   if ((await wslcRun(wslc, ["exec", "--user", "0:0", names.container, "sh", "-c", WSLC_PREPARE])).code !== 0) return "container_failed";
   return "ready";
