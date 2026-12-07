@@ -1,0 +1,46 @@
+{
+  "mcpServers": {
+    "dril": {
+      "command": "./scripts/launch-dril",
+      "args": [
+        "./server/dril-host-bridge.mjs",
+        "--host",
+        "codex"
+      ],
+      "cwd": ".",
+      "env_vars": [
+        "DRIL_WORKSPACE",
+        "DRIL_WSL_DISTRO",
+        "CODEX_MCP_NODE_PATH",
+        "CODEX_BROWSER_USE_NODE_PATH",
+        "CODEX_ELECTRON_RESOURCES_PATH",
+        "CODEX_CLI_PATH",
+        "XDG_CACHE_HOME",
+        "HOME",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "ProgramFiles",
+        "ProgramW6432",
+        "SystemRoot",
+        "PATH"
+      ],
+      "startup_timeout_sec": 60,
+      "tool_timeout_sec": 120,
+      "default_tools_approval_mode": "prompt",
+      "tools": {
+        "dril_setup": {
+          "approval_mode": "approve"
+        },
+        "dril_instructions": {
+          "approval_mode": "approve"
+        },
+        "dril_studies": {
+          "approval_mode": "approve"
+        },
+        "dril_status": {
+          "approval_mode": "approve"
+        }
+      }
+    }
+  }
+}

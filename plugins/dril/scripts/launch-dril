@@ -1,0 +1,21 @@
+#!/bin/sh
+# Start DRIL's host bridge with the Node runtime the Codex app ships (ADR 0005 §4). It looks in the
+# same places as the Codex app's own bundled plugin, then for a Node on PATH.
+set -eu
+PATH="${PATH:-/usr/bin:/bin}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH
+cache_root=${XDG_CACHE_HOME:-${HOME:-}/.cache}
+codex_resources=
+case "${CODEX_CLI_PATH:-}" in */*) codex_resources=${CODEX_CLI_PATH%/*} ;; esac
+for candidate in \
+  "${CODEX_MCP_NODE_PATH:-}" \
+  "${CODEX_BROWSER_USE_NODE_PATH:-}" \
+  "${CODEX_ELECTRON_RESOURCES_PATH:-}/cua_node/bin/node" \
+  "$codex_resources/cua_node/bin/node" \
+  "$cache_root/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node"
+do
+  if [ -n "$candidate" ] && [ -x "$candidate" ]; then exec "$candidate" "$@"; fi
+done
+if node_path=$(command -v node 2>/dev/null); then exec "$node_path" "$@"; fi
+printf '%s\n' 'DRIL could not find the Node runtime that comes with the Codex app. Update the Codex app, then try again.' >&2
+exit 127

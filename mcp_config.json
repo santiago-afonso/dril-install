@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "rd": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/server/dril-host-bridge.mjs", "--host", "antigravity", "--no-view-actions"]
+    }
+  }
+}

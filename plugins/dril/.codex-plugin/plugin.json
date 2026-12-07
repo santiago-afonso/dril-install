@@ -1,0 +1,34 @@
+{
+  "name": "dril",
+  "version": "0.3.0-rc.1",
+  "description": "Design and run large, durable research studies with DRIL from Codex.",
+  "author": {
+    "name": "DRIL"
+  },
+  "repository": "https://github.com/santiago-afonso/dril-install",
+  "license": "SEE LICENSE IN LICENSE",
+  "keywords": [
+    "research",
+    "economics",
+    "datasets",
+    "evidence"
+  ],
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "DRIL",
+    "shortDescription": "Plan and run large research studies",
+    "longDescription": "DRIL turns research jobs that are too large for one chat into a planned study: settle the design in this chat, then let DRIL's helpers search, record and verify findings across many units, with every source kept. DRIL runs on your computer in a container (on Windows, inside WSL). The first chat sets it up and tells you if anything is missing.",
+    "developerName": "DRIL",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Start DRIL",
+      "Open one of my DRIL studies",
+      "Show where my DRIL study stands"
+    ]
+  }
+}

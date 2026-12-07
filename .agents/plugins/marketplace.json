@@ -1,0 +1,17 @@
+{
+  "name": "dril",
+  "plugins": [
+    {
+      "name": "dril",
+      "source": {
+        "source": "local",
+        "path": "./plugins/dril"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

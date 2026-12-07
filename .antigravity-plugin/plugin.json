@@ -1,0 +1,23 @@
+{
+  "name": "dril",
+  "displayName": "DRIL",
+  "description": "Design and run large, durable research studies with DRIL from Antigravity.",
+  "version": "0.3.0-rc.1",
+  "author": {
+    "name": "DRIL"
+  },
+  "homepage": "https://github.com/santiago-afonso/dril-install",
+  "repository": "https://github.com/santiago-afonso/dril-install",
+  "license": "SEE LICENSE IN LICENSE",
+  "keywords": [
+    "research",
+    "economics",
+    "datasets",
+    "evidence"
+  ],
+  "suggestedPrompts": [
+    "Start DRIL",
+    "Open one of my DRIL studies",
+    "Show where my DRIL study stands"
+  ]
+}
