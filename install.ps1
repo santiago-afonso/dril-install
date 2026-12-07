@@ -4,8 +4,8 @@
 #   irm https://raw.githubusercontent.com/santiago-afonso/dril-install/main/install.ps1 | iex
 #
 # Claude Desktop users do not need this script: double-clicking DRIL.mcpb is enough, and DRIL sets
-# itself up in the first chat. This script also adds DRIL to the Codex app, downloads DRIL's
-# software ahead of the first chat, and repairs a setup. Run it again at any time: every step skips
+# itself up in the first chat. This script also adds DRIL to the Codex app and Google Antigravity,
+# downloads DRIL's software ahead of the first chat, and repairs a setup. Run it again at any time: every step skips
 # what is already done. It never starts research.
 #
 # -Check (or DRIL_INSTALL_CHECK=1 with irm | iex) only reports what it finds and changes nothing.
@@ -39,6 +39,8 @@ $wsl = Join-Path $env:SystemRoot "System32\wsl.exe"
 $programs = $(if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles })
 $wslc = Join-Path $programs "WSL\wslc.exe"
 $drilFolder = Join-Path $env:USERPROFILE "DRIL"
+# owner/repo when the base is the public install-files repository, else empty.
+$publicRepo = $(if ($ReleaseBase -match "^https://raw\.githubusercontent\.com/([^/]+/[^/]+)/main/?$") { $Matches[1] } else { "" })
 
 Step "Checking WSL"
 if (-not (Test-Path $wslc)) {
@@ -85,11 +87,16 @@ $codexCli = Get-Command codex -ErrorAction SilentlyContinue
 if ((Test-Path $codexHome) -or $codexCli) {
   if ($Check) { Say "Would: add DRIL to the Codex app." }
   elseif (Ask "Add DRIL to the Codex app?") {
-    $market = Join-Path $drilFolder ".codex-marketplace"
-    $archive = Join-Path $env:TEMP "dril-codex-marketplace.tar.gz"
-    New-Item -ItemType Directory -Force -Path $market | Out-Null
-    if (-not (Get-ReleaseFile "dril-codex-marketplace.tar.gz" $archive)) { Stop-Setup "DRIL's Codex plugin could not be downloaded. Check your internet connection, then run this setup again." }
-    tar.exe -xzf $archive -C $market
+    # From the public repository, Codex's own command line adds DRIL as a Git marketplace and keeps
+    # it up to date. Without that command line, or from another base, a local copy is unpacked.
+    $market = $publicRepo
+    if (-not $codexCli -or -not $market) {
+      $market = Join-Path $drilFolder ".codex-marketplace"
+      $archive = Join-Path $env:TEMP "dril-codex-marketplace.tar.gz"
+      New-Item -ItemType Directory -Force -Path $market | Out-Null
+      if (-not (Get-ReleaseFile "dril-codex-marketplace.tar.gz" $archive)) { Stop-Setup "DRIL's Codex plugin could not be downloaded. Check your internet connection, then run this setup again." }
+      tar.exe -xzf $archive -C $market
+    }
     if ($codexCli) {
       codex plugin marketplace add $market | Out-Host
       codex plugin add dril@dril | Out-Host
@@ -137,7 +144,16 @@ if ((Test-Path $codexHome) -or $codexCli) {
   }
 } else { Say "The Codex app was not found." }
 
+if ((Get-Command agy -ErrorAction SilentlyContinue) -and $publicRepo) {
+  if ($Check) { Say "Would: add DRIL to Google Antigravity." }
+  elseif (Ask "Add DRIL to Google Antigravity?") {
+    agy plugin install "https://github.com/$publicRepo" | Out-Host
+    if ($LASTEXITCODE -ne 0) { Stop-Setup "Antigravity could not install the DRIL plugin. Update Antigravity, then run this setup again." }
+    Say "DRIL is in Antigravity. Start a new conversation to use it."
+  }
+}
+
 if ($Check) { Step "Check only: nothing was changed"; exit 0 }
 Step "DRIL is set up"
-Say "Open Claude Desktop or the Codex app, start a new chat and say: start DRIL"
+Say "Open your app, start a new chat and say: start DRIL"
 Say "Your studies will be in $drilFolder"

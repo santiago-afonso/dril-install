@@ -5,8 +5,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/santiago-afonso/dril-install/main/install.sh | sh
 #
 # It runs before anything of DRIL exists, so it is POSIX sh and needs only curl and tar. It checks
-# Docker, creates the DRIL folder (default ~/DRIL), downloads DRIL's software, and adds DRIL to
-# Claude Desktop and the Codex app when they are installed. Run it again at any time: every step
+# the container engine, creates the DRIL folder (default ~/DRIL), downloads DRIL's software, and adds
+# DRIL to Claude Desktop, the Codex app and Google Antigravity when they are installed. Run it again at any time: every step
 # skips what is already done. It never starts research.
 set -eu
 
@@ -15,18 +15,18 @@ RELEASE_BASE=${DRIL_RELEASE_BASE:-https://raw.githubusercontent.com/santiago-afo
 WORKSPACE=${DRIL_WORKSPACE:-$HOME/DRIL}
 IMAGE=""
 HOSTS=1
-APPS="claude codex"
+APPS="claude codex antigravity"
 CHECK=0
 
 usage() {
   cat <<'EOF'
 DRIL setup
 
-  install.sh [--workspace <folder>] [--no-hosts] [--apps claude,codex] [--check] [--engine <name>] [--release-base <url-or-folder>] [--image <ref>]
+  install.sh [--workspace <folder>] [--no-hosts] [--apps claude,codex,antigravity] [--check] [--engine <name>] [--release-base <url-or-folder>] [--image <ref>]
 
   --workspace     Folder for your studies (default ~/DRIL)
   --no-hosts      Do not add DRIL to Claude Desktop or the Codex app
-  --apps <list>   Only these apps, comma-separated: claude, codex (default: both)
+  --apps <list>   Only these apps, comma-separated: claude, codex, antigravity (default: all)
   --check         Only report what is found and what setup would do; change nothing
   --release-base  Where DRIL's install files are (default: the public dril-install repository)
   --image         Use this container image instead of the release's (for development)
@@ -183,6 +183,8 @@ fi
 if [ "$HOSTS" = 1 ]; then
   step "Adding DRIL to your apps"
   found=0
+  # owner/repo when the base is the public install-files repository, else empty.
+  public_repo=$(printf '%s' "$RELEASE_BASE" | sed -n 's#^https://raw\.githubusercontent\.com/\([^/]*/[^/]*\)/main/*$#\1#p')
   # In --check mode, report the action instead of doing it.
   act() { if [ "$CHECK" = 1 ]; then say "Would: $*"; return 1; fi; return 0; }
   if ! wants claude; then :
@@ -205,12 +207,16 @@ if [ "$HOSTS" = 1 ]; then
   where_codex=$([ "$wsl" = 1 ] && printf ' in WSL' || true)
   if ! wants codex; then :
   elif command -v codex >/dev/null 2>&1 && codex plugin --help >/dev/null 2>&1; then
-    # The DRIL plugin: Codex keeps it up to date from the marketplace folder below.
+    # The DRIL plugin. From the public repository Codex adds it as a Git marketplace and keeps it up
+    # to date itself; any other base (a folder, for development) uses the marketplace archive.
     found=1
     if act "install the DRIL plugin in the Codex app$where_codex" && ask "Add DRIL to the Codex app$where_codex?"; then
-      market="$WORKSPACE/.dril/codex-marketplace"
-      fetch dril-codex-marketplace.tar.gz "$tmp/codex-marketplace.tar.gz" || stop "DRIL's Codex plugin could not be downloaded. Check your internet connection, then run this setup again."
-      rm -rf "$market" && mkdir -p "$market" && tar -xzf "$tmp/codex-marketplace.tar.gz" -C "$market"
+      market=$public_repo
+      if [ -z "$market" ]; then
+        market="$WORKSPACE/.dril/codex-marketplace"
+        fetch dril-codex-marketplace.tar.gz "$tmp/codex-marketplace.tar.gz" || stop "DRIL's Codex plugin could not be downloaded. Check your internet connection, then run this setup again."
+        rm -rf "$market" && mkdir -p "$market" && tar -xzf "$tmp/codex-marketplace.tar.gz" -C "$market"
+      fi
       codex plugin marketplace add "$market" >/dev/null && codex plugin add dril@dril >/dev/null || stop "Codex could not install the DRIL plugin. Update the Codex app, then run this setup again."
       say "DRIL is in the Codex app. Quit and reopen it to use DRIL."
     fi
@@ -220,18 +226,30 @@ if [ "$HOSTS" = 1 ]; then
       "$WORKSPACE/dril" connect codex --view-actions
     fi
   fi
+  # Google Antigravity: the plugin is the root of the public repository (or of a local copy of it).
+  agy_target=""
+  if [ -n "$public_repo" ]; then agy_target="https://github.com/$public_repo"
+  elif [ -f "$RELEASE_BASE/.antigravity-plugin/plugin.json" ]; then agy_target=$RELEASE_BASE
+  fi
+  if wants antigravity && command -v agy >/dev/null 2>&1 && [ -n "$agy_target" ]; then
+    found=1
+    if act "install the DRIL plugin in Google Antigravity" && ask "Add DRIL to Google Antigravity?"; then
+      agy plugin install "$agy_target" >/dev/null || stop "Antigravity could not install the DRIL plugin. Update Antigravity, then run this setup again."
+      say "DRIL is in Antigravity. Start a new conversation to use it."
+    fi
+  fi
   # Apps installed on Windows run DRIL in WSL's own containers (WSLC), set up by install.ps1 or by
   # the Claude Desktop bundle; this script serves apps installed inside WSL (ADR 0005 §1).
   if [ "$wsl" = 1 ]; then
-    say "For Claude Desktop or the Codex app installed on Windows, run install.ps1 in PowerShell instead."
+    say "For Claude Desktop, the Codex app or Antigravity installed on Windows, run install.ps1 in PowerShell instead."
   fi
   if [ "$found" = 0 ]; then
-    say "Neither Claude Desktop nor the Codex app was found. Install one of them, then run this setup again."
+    say "Claude Desktop, the Codex app and Antigravity were not found. Install one of them, then run this setup again."
   fi
 fi
 
 if [ "$CHECK" = 1 ]; then step "Check only: nothing was changed"; exit 0; fi
 step "DRIL is set up"
 if [ "$HOSTS" = 1 ]; then
-  say "Open Claude Desktop or the Codex app, start a new chat and say: start DRIL"
+  say "Open your app, start a new chat and say: start DRIL"
 fi
