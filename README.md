@@ -4,9 +4,11 @@ DRIL helps you design and run research studies that are too large for one chat: 
 design with an AI assistant, then DRIL's helpers search, record and check findings across many
 units, and every source is kept.
 
-This repository holds only what you need to add DRIL (version 0.3.0-rc.1, a release
+This repository holds only what you need to add DRIL (version 0.3.0-rc.2, a release
 candidate) to an app you already use. DRIL runs on your own computer, in a container, and the app's
 own subscription pays for the conversation. Nothing here starts research by itself.
+
+**Work in progress.** Start with a small pilot and check the answers against their sources. Collection and checking need their own configured AI access. Review the selected models and any charges before pressing Start.
 
 ## What you need
 
@@ -44,15 +46,27 @@ macOS or Linux, in a terminal:
 curl -fsSL https://raw.githubusercontent.com/santiago-afonso/dril-install/main/install.sh | sh
 ```
 
+## Use the browser interface
+
+On Linux, macOS or inside a Linux distribution in WSL, run the shell setup above in that environment. Then run:
+
+```bash
+cd "$HOME/DRIL" && ./dril
+```
+
+In WSL, open the printed one-time link in your chosen browser. If it expires, run the command again. Open **AI services** to set up your own access. Use **Design** to review the fields and sources of one example record before starting collection. Each person has a local workspace. Never forward a pairing link or share credentials.
+
+The Windows PowerShell installer is for the desktop plugins. For the browser workflow on Windows use a Linux distribution in WSL with Podman and Compose or Docker Desktop with WSL integration.
+
 ## What has been tried so far
 
-This is a release candidate. Checked on real apps so far:
+The browser workflow has been tested on Linux under WSL. The following desktop checks include previous builds.
 
 | Route | Status |
 |---|---|
 | Claude Desktop on Linux, `dril.mcpb` | An earlier build worked; this build not yet re-tried |
-| Codex command line on Linux, plugin from this marketplace | Works |
-| Antigravity command line on Linux, plugin from this repository | Works (text only) |
+| Codex command line on Linux, plugin from this marketplace | Worked in an earlier trial |
+| Antigravity command line on Linux, plugin from this repository | Worked in an earlier trial (text only) |
 | Claude Desktop, Codex and Antigravity on Windows (WSL containers) | Built, not yet tried on a real Windows PC |
 | macOS | Not yet tried |
 | Antigravity app (with DRIL's views) | Not yet tried |

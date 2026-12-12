@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // DRIL host bridge (ADR 0005 §2-3, ticket dd-arlh): the MCP server that DRIL's host-app packages
-// start. It runs on the host app's own Node with no dependencies, on macOS, Linux and Windows.
+// start. It runs on the host app's own Node with no dependencies, on macOS, Linux and Windows; it stays
+// on Node because the host apps ship Node, not bun. DRIL itself runs on bun inside the container.
 //
 // - macOS and Linux: DRIL's POSIX launcher runs directly; first use creates the workspace (default
 //   ~/DRIL) from the bundled launcher template, as `./dril init` does, and downloads the image.
@@ -13,6 +14,12 @@
 // - The host is answered at once. While DRIL is getting ready the only tool is `dril_setup`, which
 //   reports progress or the next fix in plain words. When DRIL is ready the bridge relays every
 //   frame to `./dril mcp --rd` unchanged, so tools, views and authority are exactly DRIL's own.
+//
+// - If DRIL restarts or stops, its server behind the bridge ends. The bridge keeps the host's
+//   connection and puts a fresh one behind it, holding the host's requests meanwhile, so chats
+//   recover without reloading anything in the host app. It reconnects at once when DRIL's server
+//   says DRIL restarted (exit code 75), and otherwise at the host's next request, so stopping
+//   DRIL is not undone until someone uses it.
 //
 // The bridge holds no DRIL credential and makes no DRIL decision.
 import { spawn } from "node:child_process";
@@ -30,6 +37,8 @@ export const TEMPLATE_FILES = ["dril", "VERSION", "compose.yaml", "compose.searc
 const PROTOCOL_VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]; // adapters/mcp/stdio.ts
 const UI_EXTENSION = "io.modelcontextprotocol/ui", UI_MIME = "text/html;profile=mcp-app";
 const SETUP_TOOL = "dril_setup", INNER_INIT_ID = "dril-bridge-initialize";
+// DRIL's server exits with this code when DRIL restarted or stopped under it (scripts/dril-rd-model-mcp-server.mts).
+const RECONNECT_EXIT = 75;
 // How long the host's initialize waits for DRIL before the bridge answers it (tests shorten it).
 const HOLD_MS = Number(process.env.DRIL_BRIDGE_HOLD_MS) > 0 ? Number(process.env.DRIL_BRIDGE_HOLD_MS) : 20000;
 const LINE_BYTES = 16 * 1024 * 1024;
@@ -184,7 +193,8 @@ export const MESSAGES = {
   creating_workspace: "DRIL is creating its folder for your studies.",
   downloading: "DRIL is downloading its software. This happens once and takes a few minutes.",
   starting: "DRIL is starting.",
-  ready: "DRIL is ready. Call dril_instructions to begin.",
+  stopped: "DRIL was stopped or restarted. It starts again at the next DRIL call.",
+  ready: "DRIL is ready.",
 };
 
 /** Run the setup; resolves with the final state, reporting steps through onStep. */
@@ -331,7 +341,7 @@ export function relayLaunch(options, template, env = process.env) {
   const { wslc } = wslcPaths(options, env);
   const names = wslcNames(workspaceIdentity(hostWorkspace(options, env)).id);
   return { command: wslc, args: ["exec", "--interactive", "--user", "1000:1000", "--env", "HOME=/home/dril", "--env", "DRIL_ROLE_HOME_ROOT=/home/dril", "--env", "DRIL_NATIVE_ANCHOR_EXEC=1",
-    names.container, "node", "/opt/dril/app/scripts/dril-internal.cjs", "mcp", "--rd", "--host", options.host, ...(options.viewActions ? ["--view-actions"] : [])] };
+    names.container, "bun", "/opt/dril/app/scripts/dril-internal.cjs", "mcp", "--rd", "--host", options.host, ...(options.viewActions ? ["--view-actions"] : [])] };
 }
 
 const declaresViews = capabilities => {
@@ -343,12 +353,34 @@ const toolResult = value => ({ content: [{ type: "text", text: value.message }],
 // DRIL's own "Start DRIL" prompt (apps/native/rd-model-contract.ts); while DRIL is getting ready the
 // bridge serves this version under the same name, so the host's + menu shows it from the start.
 const START_PROMPT = { name: "start-dril", title: "Start DRIL", description: "Get DRIL ready on this computer, then open one of your studies or start a new one.", arguments: [] };
-const START_PROMPT_TEXT = "Start DRIL for me. First call dril_setup and tell me only what it asks me to do, in its own words, one step at a time; call it again after I say continue. When it says DRIL is ready, use the Start DRIL prompt from DRIL's tools: list my studies by title and ask me one question, whether to open one of them or start a new one.";
+// It shows in the chat as the researcher's own words, so it is one plain sentence; the steps are in
+// the server instructions below, where only the assistant reads them.
+const START_PROMPT_TEXT = "Start DRIL.";
 
 /** The MCP side: answer the host at once, set DRIL up, then relay to DRIL's own server. */
 export function runBridge(options, template, io = { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr }) {
   let mode = "local", state = "checking", detail = "", hostInit = null, hostAnswered = false, hostInitialized = false;
   let inner = null, innerInitSent = false, setupRunning = false, holdTimer = null;
+  // DRIL's server ended before it was up (not the three-restarts limit): the next DRIL call tries again.
+  let startFailed = false;
+  // Reconnecting (modes "dormant": DRIL's server is gone and nothing asked for it yet, and
+  // "restarting": a fresh one is being started). closing: the host closed its side. restarts: recent
+  // reconnections, at most 3 a minute. pending: requests DRIL's server has not answered yet, by id.
+  let closing = false, restartTimer = null; const restarts = [], pending = new Map();
+  const RESPONSE_ID = /^\{"jsonrpc":"2\.0","id":(-?\d+|"(?:[^"\\]|\\.)*"),"(?:result|error)":/u;
+  const tellListsChanged = () => { for (const method of ["notifications/tools/list_changed", "notifications/resources/list_changed", "notifications/prompts/list_changed"]) send({ jsonrpc: "2.0", method }); };
+  // A reconnection that fails or takes too long falls back to the setup tool, and the host is told
+  // to list again. Setup may still be running: its relay takes over when it is up.
+  const fallBackToLocal = () => {
+    if (mode !== "restarting") return; mode = "local"; clearTimeout(restartTimer);
+    tellListsChanged(); flushEarly();
+  };
+  const reconnect = () => {
+    const now = Date.now(); while (restarts.length && now - restarts[0] > 60000) restarts.shift();
+    mode = "restarting";
+    if (restarts.length >= 3) { step("inner_failed", " (it stopped three times in a minute)"); fallBackToLocal(); return; }
+    restarts.push(now); restartTimer = setTimeout(fallBackToLocal, HOLD_MS); log("reconnecting to DRIL."); void setup();
+  };
   const early = []; // frames that arrived before the host's initialize was answered, replayed after
   const flushEarly = () => { for (const line of early.splice(0)) onHostLine(line); };
   const send = frame => io.stdout.write(`${JSON.stringify(frame)}\n`);
@@ -364,7 +396,7 @@ export function runBridge(options, template, io = { stdin: process.stdin, stdout
       protocolVersion: PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
       capabilities: { tools: { listChanged: true }, resources: { subscribe: false, listChanged: true }, prompts: { listChanged: true }, ...(declaresViews(params.capabilities) ? { extensions: { [UI_EXTENSION]: {} } } : {}) },
       serverInfo: { name: "dril-rd", version: (template.files.VERSION ?? "0").trim() },
-      instructions: "DRIL research workspace. If dril_setup is the only DRIL tool listed, DRIL is still getting ready on this computer: call dril_setup and tell the researcher what it says. When the researcher says \"start DRIL\", do the same first, then follow DRIL's Start DRIL prompt once DRIL's tools appear.",
+      instructions: "DRIL research workspace. If dril_setup is the only DRIL tool listed, DRIL is still getting ready on this computer: call dril_setup and tell the researcher only what it asks them to do, in its own words, one step at a time; call it again after they say continue. When the researcher says \"Start DRIL\" (or uses the Start DRIL prompt), do that first. When it says DRIL is ready and DRIL's tools appear, call dril_studies without announcing it, list their studies by title only and ask one question, \"Open a study or start a new one?\"; then open the chosen study with dril_instructions and follow what it says. Never archive, move, rename or delete a study or its folder yourself, with a shell or any other tool: the researcher does that in DRIL.",
     } });
     flushEarly();
   };
@@ -380,33 +412,51 @@ export function runBridge(options, template, io = { stdin: process.stdin, stdout
     child.stderr.on("data", chunk => { tail = (tail + chunk).slice(-2000); io.stderr.write(chunk); });
     child.stdin.on("error", () => {});
     createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", line => {
-      if (mode === "relay") { io.stdout.write(`${line}\n`); return; }
+      if (inner !== child) return;
+      if (mode === "relay") {
+        const answered = RESPONSE_ID.exec(line); if (answered) { try { pending.delete(JSON.parse(answered[1])); } catch { /* not a reply id */ } }
+        io.stdout.write(`${line}\n`); return;
+      }
       let frame; try { frame = JSON.parse(line); } catch { return; }
       if (frame?.id !== INNER_INIT_ID) return;
-      if (frame.error) { step("inner_failed"); return; }
-      mode = "relay"; step("ready");
+      if (frame.error) { step("inner_failed"); fallBackToLocal(); return; }
+      mode = "relay"; clearTimeout(restartTimer); step("ready");
       if (!hostAnswered) { hostAnswered = true; clearTimeout(holdTimer); send({ jsonrpc: "2.0", id: hostInit.id, result: frame.result }); }
-      else for (const method of ["notifications/tools/list_changed", "notifications/resources/list_changed", "notifications/prompts/list_changed"]) send({ jsonrpc: "2.0", method });
+      else tellListsChanged();
       if (hostInitialized) child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
       flushEarly();
     });
-    child.once("error", () => { if (inner === child) { inner = null; step(windows && !usesWslc(options) ? "wsl_missing" : "inner_failed"); } });
-    child.once("exit", code => {
+    child.once("error", () => { if (inner === child) { inner = null; step(windows && !usesWslc(options) ? "wsl_missing" : "inner_failed"); fallBackToLocal(); } });
+    const ended = code => {
       if (inner !== child) return; inner = null;
-      if (mode === "relay") process.exit(code ?? 1); // the host restarts the server
+      if (closing) process.exit(code ?? 1);
+      if (mode === "relay") {
+        // DRIL's server ends when DRIL restarted or stopped: its connection is dead. Keep the
+        // host's connection. After code 75 the server answered the call that found out and read
+        // nothing after it (it handles one request at a time), so requests still waiting never ran
+        // and go to the fresh server. After any other end they may have run: they get an error.
+        if (code === RECONNECT_EXIT) { early.push(...pending.values()); pending.clear(); reconnect(); return; }
+        for (const id of pending.keys()) send({ jsonrpc: "2.0", id, error: { code: -32000, message: "DRIL stopped or restarted while this call was running. Nothing was retried; read dril_status before trying again." } });
+        pending.clear(); mode = "dormant"; step("stopped");
+        return;
+      }
       const last = tail.trim().split("\n").pop() ?? "";
+      startFailed = true;
       step("inner_failed", last ? ` (${last.replace(/^dril[^:]*: /u, "").slice(0, 300)})` : "");
-      answerHostLocally();
-    });
+      answerHostLocally(); fallBackToLocal();
+    };
+    // "close" comes after the server's last line was read; "exit" alone could come before it.
+    child.once("close", ended);
+    child.once("exit", code => setTimeout(ended, 2000, code).unref());
     initializeInner();
   };
   const setup = async () => {
-    if (setupRunning || mode === "relay" || inner) return; setupRunning = true;
+    if (setupRunning || mode === "relay" || inner) return; setupRunning = true; startFailed = false;
     step("checking");
     const result = await runSetup(options, template, step);
     setupRunning = false;
     // A failure is final until the person fixes it: answer the waiting host now, not after the hold.
-    if (result === "ready") startInner(); else { step(result); answerHostLocally(); }
+    if (result === "ready") startInner(); else { step(result); answerHostLocally(); fallBackToLocal(); }
   };
 
   const handleLocal = frame => {
@@ -428,6 +478,13 @@ export function runBridge(options, template, io = { stdin: process.stdin, stdout
           void setup(); const until = Date.now() + RECHECK_MS;
           const answer = () => { if (Date.now() >= until || mode === "relay" || FAILED.has(state) && !setupRunning && !inner) reply(toolResult(status())); else setTimeout(answer, 100); };
           return void setTimeout(answer, 100);
+        }
+        // A start that failed is tried again by any DRIL call, not only by dril_setup: the model is told "say
+        // continue to try again" and may call any tool (dd-yvrh). This call is answered with the progress.
+        // These tries count with the reconnections: at most 3 a minute.
+        if (startFailed && state === "inner_failed" && !setupRunning && !inner) {
+          const now = Date.now(); while (restarts.length && now - restarts[0] > 60000) restarts.shift();
+          if (restarts.length < 3) { restarts.push(now); void setup(); }
         }
         return reply(toolResult({ ok: false, state, message: `${status().message} DRIL's other tools appear once it is ready.` }));
       default:
@@ -452,15 +509,32 @@ export function runBridge(options, template, io = { stdin: process.stdin, stdout
       if (frame?.id !== undefined) send({ jsonrpc: "2.0", id: frame.id, error: frame.method === "server/discover" ? { code: -32601, message: "Method not found" } : { code: -32002, message: "DRIL has not been initialized." } });
       return;
     }
+    const request = frame?.id !== undefined && frame.id !== null && typeof frame.method === "string";
+    if (mode === "dormant") {
+      // DRIL's server is gone. A ping is answered here; the next real request starts a fresh one.
+      if (!request) return;
+      if (frame.method === "ping") { send({ jsonrpc: "2.0", id: frame.id, result: {} }); return; }
+      reconnect();
+    }
+    if (mode === "restarting") {
+      if (!request) return; // notifications and replies have nowhere to go
+      if (frame.method === "ping") send({ jsonrpc: "2.0", id: frame.id, result: {} });
+      else if (frame.method === "tools/call" && frame.params?.name === SETUP_TOOL) send({ jsonrpc: "2.0", id: frame.id, result: toolResult(status()) });
+      else if (early.length >= 256) send({ jsonrpc: "2.0", id: frame.id, error: { code: -32000, message: "DRIL is reconnecting. Try again in a moment." } });
+      else early.push(line); // held until the fresh connection is up
+      return;
+    }
     if (mode === "relay") {
       if (frame?.method === "tools/call" && frame.params?.name === SETUP_TOOL) { send({ jsonrpc: "2.0", id: frame.id, result: toolResult(status()) }); return; }
+      if (frame?.method === "notifications/initialized") hostInitialized = true; // replayed to a fresh connection
+      if (request) pending.set(frame.id, line);
       inner.stdin.write(`${line}\n`); return;
     }
     if (!hostAnswered) { if (frame?.method === "notifications/initialized") hostInitialized = true; else early.push(line); return; }
     handleLocal(frame);
   }
   // Setup starts with the host's initialize, not at process start: a probe copy must not set DRIL up.
-  createInterface({ input: io.stdin, crlfDelay: Infinity }).on("line", onHostLine).on("close", () => { if (inner) inner.stdin.end(); else process.exit(0); });
+  createInterface({ input: io.stdin, crlfDelay: Infinity }).on("line", onHostLine).on("close", () => { closing = true; if (inner) inner.stdin.end(); else process.exit(0); });
 }
 
 async function main() {

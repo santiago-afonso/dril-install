@@ -19,7 +19,7 @@ param(
 # their error output into a script failure.
 $ErrorActionPreference = "Continue"
 if ($env:DRIL_INSTALL_CHECK -eq "1") { $Check = $true }
-$DrilVersion = "0.3.0-rc.1"   # filled in by scripts/build_host_packages.mjs for each release
+$DrilVersion = "0.3.0-rc.2"   # filled in by scripts/build_host_packages.mjs for each release
 if (-not $Image) { $Image = "ghcr.io/santiago-afonso/dril-public:$DrilVersion" }
 
 function Step([string]$Text) { Write-Host ""; Write-Host "==> $Text" -ForegroundColor Cyan }
