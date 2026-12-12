@@ -1,6 +1,6 @@
 {
   "name": "dril",
-  "version": "0.3.0-rc.2",
+  "version": "0.3.0-rc.3",
   "description": "Design and run large, durable research studies with DRIL from Codex.",
   "author": {
     "name": "DRIL"

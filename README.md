@@ -1,4 +1,4 @@
-# DRIL 0.3.0-rc.2
+# DRIL 0.3.0-rc.3
 
 ## Start with the browser
 
@@ -21,7 +21,7 @@ Open the private link printed in your terminal within 60 seconds. For a fresh li
 
 ## What gets installed
 
-The [installer](https://github.com/santiago-afonso/dril-install/blob/main/install.sh) sets up `~/DRIL` for your studies and downloads a container (1.7 GB download, about 4.7 GB installed). It includes Linux, browsers, PDF tools, Python and JavaScript libraries, and the Claude and Codex command-line tools.
+The [installer](https://github.com/santiago-afonso/dril-install/blob/main/install.sh) sets up `~/DRIL` for your studies and downloads a container (911 MB on Intel/AMD or 923 MB on ARM, about 2.5 GB installed). It includes Linux, headless Chromium, PDF tools, Python and JavaScript libraries, and the Claude and Codex command-line tools.
 
 DRIL needs Docker or Podman with Compose. On macOS, setup can offer to install Podman and Compose via Homebrew.
 

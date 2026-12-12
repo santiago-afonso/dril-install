@@ -172,7 +172,7 @@ if [ "$CHECK" = 0 ] && [ "$(cat "$pointer" 2>/dev/null || true)" != "$WORKSPACE"
   printf '%s\n' "$WORKSPACE" > "$pointer"
 fi
 
-step "Downloading DRIL's software (about 4 GB, only the first time)"
+step "Downloading DRIL's software (about 960 MB on a fresh install)"
 image=$(sed -n 's/^DRIL_IMAGE=//p' "$WORKSPACE/.dril/workspace.env" 2>/dev/null | tail -n 1)
 image=${image:-ghcr.io/santiago-afonso/dril-public:$(cat "$WORKSPACE/VERSION" 2>/dev/null || echo latest)}
 if "$engine" image inspect "$image" >/dev/null 2>&1; then

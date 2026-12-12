@@ -19,7 +19,7 @@ param(
 # their error output into a script failure.
 $ErrorActionPreference = "Continue"
 if ($env:DRIL_INSTALL_CHECK -eq "1") { $Check = $true }
-$DrilVersion = "0.3.0-rc.2"   # filled in by scripts/build_host_packages.mjs for each release
+$DrilVersion = "0.3.0-rc.3"   # filled in by scripts/build_host_packages.mjs for each release
 if (-not $Image) { $Image = "ghcr.io/santiago-afonso/dril-public:$DrilVersion" }
 
 function Step([string]$Text) { Write-Host ""; Write-Host "==> $Text" -ForegroundColor Cyan }
@@ -59,7 +59,7 @@ if (-not (Test-Path $wslc)) {
 if ($LASTEXITCODE -ne 0) { Stop-Setup "WSL could not start its containers. Restart Windows, then run this setup again. If it still fails, check that virtualization is turned on." }
 Say "WSL containers are ready."
 
-Step "Downloading DRIL's software (about 4 GB, only the first time)"
+Step "Downloading DRIL's software (about 960 MB on a fresh install)"
 & $wslc image inspect $Image *> $null
 if ($LASTEXITCODE -eq 0) { Say "Already downloaded." }
 elseif ($Check) { Say "Not downloaded yet. Setup would download $Image." }
