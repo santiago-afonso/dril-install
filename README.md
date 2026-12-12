@@ -4,19 +4,44 @@ DRIL helps you design and run research studies that are too large for one chat: 
 design with an AI assistant, then DRIL's helpers search, record and check findings across many
 units, and every source is kept.
 
-This repository holds only what you need to add DRIL (version 0.3.0-rc.2, a release
-candidate) to an app you already use. DRIL runs on your own computer, in a container, and the app's
-own subscription pays for the conversation. Nothing here starts research by itself.
+These are the setup files for DRIL 0.3.0-rc.2, a release candidate. DRIL runs on your computer in a container. Choose the browser or an optional desktop integration. Installation and sign-in never start research.
 
 **Work in progress.** Start with a small pilot and check the answers against their sources. Collection and checking need their own configured AI access. Review the selected models and any charges before pressing Start.
 
 ## What you need
 
-- **Windows:** WSL 3.0.1 or later (part of Windows; `wsl --update` brings it). No Docker and no
+- **Windows desktop plugins:** WSL 3.0.1 or later (part of Windows; `wsl --update` brings it). No Docker and no
   Ubuntu are needed. Your studies are kept in `C:\Users\<you>\DRIL`.
 - **macOS or Linux:** Podman (the setup command below installs it on a Mac with Homebrew), or
   Docker. Your studies are kept in `~/DRIL`.
 - The first start downloads DRIL's software, about 4 GB.
+
+## Start with the browser
+
+For the browser on Windows, use a Linux distribution in WSL 2 with Docker Desktop's WSL integration or Podman and Compose. On a Mac or Linux, start Docker or Podman with Compose. Open Terminal or the Linux terminal in WSL.
+
+**1. Install the browser workspace.** This downloads the [installer](https://github.com/santiago-afonso/dril-install/blob/main/install.sh) and runs it without adding any desktop plugins.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/santiago-afonso/dril-install/main/install.sh | sh -s -- --no-hosts
+```
+
+**2. On the first launch**, run these lines in the same terminal.
+
+```sh
+cd "$HOME/DRIL"
+DRIL_OPEN_BROWSER=0 ./dril --browser --initialize-host
+```
+
+Open the printed one-time link in your preferred browser within 60 seconds. Select **AI services** to set up your own access. In **Design**, review the fields and sources for one example record. Try a small pilot before committing to full collection.
+
+**3. On later visits**, or if your link expires, use:
+
+```sh
+cd "$HOME/DRIL" && ./dril
+```
+
+On WSL the command prints a fresh link. On a Linux or Mac desktop it opens your default browser when available. Each person has a separate local workspace. Share this installation page with colleagues. Keep pairing links and credentials private.
 
 ## Add DRIL to your app
 
@@ -45,18 +70,6 @@ macOS or Linux, in a terminal:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/santiago-afonso/dril-install/main/install.sh | sh
 ```
-
-## Use the browser interface
-
-On Linux, macOS or inside a Linux distribution in WSL, run the shell setup above in that environment. Then run:
-
-```bash
-cd "$HOME/DRIL" && ./dril
-```
-
-In WSL, open the printed one-time link in your chosen browser. If it expires, run the command again. Open **AI services** to set up your own access. Use **Design** to review the fields and sources of one example record before starting collection. Each person has a local workspace. Never forward a pairing link or share credentials.
-
-The Windows PowerShell installer is for the desktop plugins. For the browser workflow on Windows use a Linux distribution in WSL with Podman and Compose or Docker Desktop with WSL integration.
 
 ## What has been tried so far
 
